@@ -12,56 +12,14 @@ Production-ready Express + MongoDB + Redis + Socket.IO service that owns all sco
 
 ```bash
 cd backend
-cp .env.example .env       # Windows: copy .env.example .env
+cp .env.example .env       # Windows: copy  .env
 npm ci
 npm run dev                # http://localhost:5000
 ```
 
 `npm start` runs without the watcher. MongoDB and Redis may be local or managed; only `MONGODB_URI` and `REDIS_URL` need to change. `.env`, `.env.*`, `node_modules/` and `coverage/` are ignored by `backend/.gitignore`.
 
-## Configuration
 
-Configuration is validated with Zod at boot; invalid values fail fast. Production refuses to start with the development `JWT_SECRET`.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PORT` | `5000` | HTTP/WebSocket port |
-| `NODE_ENV` | `development` | `development`, `test` or `production` |
-| `CLIENT_URL` | `http://localhost:5173` | Comma-separated CORS origins |
-| `MONGODB_URI` | local `krikbuzz_live` | MongoDB connection string |
-| `JWT_SECRET` | dev-only value | Signing secret; **must be strong in production** |
-| `JWT_EXPIRES_IN` | `7d` | Token lifetime |
-| `REDIS_URL` | `redis://127.0.0.1:6379` | Redis connection string |
-| `GEMINI_API_KEY` | empty | Server-side AI key; empty enables deterministic fallbacks |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model id |
-| `GEMINI_MAX_RPM` | `12` | Shared Gemini requests/minute across all instances |
-| `GEMINI_COMMENTARY_MAX_RPM` | `6` | Commentary sub-budget per minute (cannot exceed `GEMINI_MAX_RPM`) |
-| `GEMINI_MIN_INTERVAL_MS` | `1000` | Minimum gap between upstream requests (Redis-coordinated) |
-| `GEMINI_MAX_CONCURRENCY` | `2` | Concurrent upstream requests per instance |
-| `GEMINI_QUEUE_CONCURRENCY` | `2` | Concurrent commentary jobs per instance |
-| `GEMINI_QUEUE_MAX_DEPTH` | `120` | Maximum queued (+ delayed retry) commentary jobs |
-| `GEMINI_COMMENTARY_MAX_RETRIES` | `2` | Bounded retries for transient Gemini failures |
-| `GEMINI_COMMENTARY_RETRY_BASE_MS` | `600` | Base delay for exponential-backoff retries (with jitter) |
-| `GEMINI_JOB_CLAIM_TTL_MS` | `600000` | Redis claim TTL preventing duplicate jobs across instances |
-| `GEMINI_FAILURE_THRESHOLD` | `2` | Consecutive failures before the circuit opens |
-| `GEMINI_COOLDOWN_MS` | `20000` | Base circuit cooldown (exponential backoff with jitter) |
-| `GEMINI_MAX_COOLDOWN_MS` | `300000` | Cap on circuit backoff |
-| `GEMINI_HALF_OPEN_PROBES` | `1` | Recovery probes allowed while half-open |
-| `GEMINI_REQUEST_TIMEOUT_MS` | `3000` | Upstream request timeout |
-| `GEMINI_CACHE_TTL_MS` | `600000` | Response cache TTL (local + Redis); `0` disables |
-| `SIMULATOR_INTERVAL_MS` | `3000` | Delay between demo deliveries |
-
-## Scripts
-
-| Command | Description |
-| --- | --- |
-| `npm ci` | Clean install from `package-lock.json` (use in CI/production) |
-| `npm run dev` | Start with `node --watch` |
-| `npm start` | Start once |
-| `npm run seed` | Idempotently seed the `demo` and showcase matches |
-| `npm test` | Unit tests; integration tests are skipped unless enabled |
-| `npm run test:watch` | Watch mode |
-| `npm run test:load` | 50-client native WebSocket load test (needs a running backend) |
 
 ## HTTP contract
 
