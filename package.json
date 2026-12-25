@@ -1,0 +1,40 @@
+{
+  "name": "krikbuzz-live-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Realtime cricket backend for KRIKBUZZ LIVE",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "seed": "node src/jobs/seed.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:load": "node tests/load/ws-load-test.mjs"
+  },
+  "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5",
+    "redis": "^4.7.0",
+    "socket.io": "^4.8.1",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "rollup": "npm:@rollup/wasm-node@4.71.1",
+    "socket.io-client": "^4.8.1",
+    "supertest": "^7.0.0",
+    "vitest": "^2.1.8"
+  }
+}
