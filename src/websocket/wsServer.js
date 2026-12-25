@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { subscriber, isRedisReady } from '../config/redis.js';
 import { REDIS_CHANNELS, EVENTS, DEFAULT_MATCH_ID } from '../utils/constants.js';
-import { getBallsSince } from '../services/matchService.js';
+import { getBallsSince, getCommentarySince } from '../services/matchService.js';
 import { logger } from '../config/logger.js';
 
 /**
@@ -56,6 +56,21 @@ export function setupNativeWebSocket(server) {
     try {
       const balls = await getBallsSince(matchId, since, 500);
       for (const ball of balls) deliver(client, { ...ball, type: EVENTS.BALL, replay: true });
+
+      // Commentary replays alongside balls so the external /ws contract has the
+      // same catch-up parity as Socket.IO; clients dedupe by (matchId, seq).
+      const notes = await getCommentarySince(matchId, since, 500);
+      for (const note of notes) {
+        send(client, {
+          type: EVENTS.COMMENTARY,
+          matchId,
+          seq: note.seq,
+          text: note.text,
+          source: note.status === 'failed' ? 'deterministic-fallback' : 'gemini',
+          generatedAt: note.generatedAt instanceof Date ? note.generatedAt.toISOString() : note.generatedAt,
+          replay: true,
+        });
+      }
 
       const remainingBalls = client.buffer
         .filter((event) => event.type === EVENTS.BALL && Number(event.seq) > client.lastSeq)

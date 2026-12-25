@@ -8,6 +8,7 @@ import { randomOutcome, SQUADS } from './outcomes.js';
 import { applyDelivery, scorePredictionsForOver } from '../services/ballService.js';
 import { broadcastBall, broadcastScore, broadcastLeaderboard } from '../services/realtimeService.js';
 import { queueCommentary } from '../ai/commentary.js';
+import { queueWicketPush } from '../services/pushService.js';
 import { invalidateMatchCache, ensureDemoMatch } from '../services/matchService.js';
 import { getLeaderboard, invalidateLeaderboard } from '../services/leaderboardService.js';
 
@@ -252,6 +253,10 @@ class DemoSimulator {
       // AI commentary is deliberately queued: it can never slow ball delivery.
       // Every persisted ball triggers an AI job containing only that ball's data.
       queueCommentary({ matchId: DEFAULT_MATCH_ID, seq, ball: ballEvent }, this.io);
+
+      // Wicket Web Push is fire-and-forget and deduped per (matchId, seq).
+      // Never awaited: VAPID signing / provider latency cannot delay ball fan-out.
+      if (ballEvent.isWicket) queueWicketPush(ballEvent);
 
       return ballEvent;
     } catch (error) {

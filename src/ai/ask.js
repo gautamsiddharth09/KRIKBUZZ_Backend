@@ -1,5 +1,6 @@
 import { Match } from '../models/Match.js';
 import { Ball } from '../models/Ball.js';
+import { Commentary } from '../models/Commentary.js';
 import { generateText, isGeminiConfigured } from './gemini.js';
 import { oversLabel, requiredRunRate } from '../services/ballService.js';
 
@@ -34,6 +35,39 @@ export async function collectFacts(matchId) {
     lastOver: { over: lastCompletedOver, runs: lastOverBalls.reduce((sum, b) => sum + b.totalRuns, 0) },
     batters,
     bowlers,
+  };
+}
+
+/**
+ * Verified ball evidence for voice/text Ask answers. Every citation carries a
+ * persisted `seq` so the UI can render a clickable [Ball #<seq>] chip that
+ * scrolls directly to that delivery in the commentary feed.
+ */
+export async function collectAskContext(matchId, limit = 20) {
+  const facts = await collectFacts(matchId);
+  if (!facts) return { facts: null, balls: [] };
+  const balls = await Ball.find({ matchId })
+    .sort({ seq: -1 })
+    .limit(limit)
+    .lean();
+  const notes = await Commentary.find({ matchId, seq: { $in: balls.map((ball) => ball.seq) } })
+    .lean();
+  const notesBySeq = new Map(notes.map((note) => [note.seq, note.text]));
+  return {
+    facts,
+    balls: balls.reverse().map((ball) => ({
+      seq: ball.seq,
+      over: ball.over,
+      ball: ball.ball,
+      runs: ball.runs,
+      totalRuns: ball.totalRuns,
+      extraType: ball.extraType,
+      isWicket: Boolean(ball.isWicket),
+      wicketType: ball.wicketType || null,
+      batsman: ball.batsman,
+      bowler: ball.bowler,
+      commentary: notesBySeq.get(ball.seq) || null,
+    })),
   };
 }
 
@@ -74,37 +108,109 @@ function deterministicAnswer(question, facts) {
 
 /** Reject a model answer that introduces numbers absent from verified facts. */
 function isGrounded(answer, facts) {
+  // Citation tokens contain seq numbers, which are verified separately against
+  // the allowed ball evidence list; exclude them from statistic grounding.
+  const withoutCitations = answer.replace(/\[Ball #\d+\]/gi, '');
   const allowed = new Set(
     JSON.stringify(facts)
       .match(/\d+(?:\.\d+)?/g)
       ?.flatMap((value) => value.split('.')) || [],
   );
-  const used = answer.match(/\d+(?:\.\d+)?/g) || [];
+  const used = withoutCitations.match(/\d+(?:\.\d+)?/g) || [];
   return used.every((value) => value.split('.').every((part) => allowed.has(part)));
 }
 
-/**
- * Answer strictly from stored match data. The model only receives verified
- * statistics and its output is validated; unsupported questions are refused.
- */
-export async function answerQuestion(question, facts) {
-  if (!facts) return 'No match data is available yet.';
-  const deterministic = deterministicAnswer(question, facts);
-  if (deterministic) return deterministic;
+export function toCitation(ball) {
+  return {
+    seq: Number(ball.seq),
+    label: `[Ball #${ball.seq}]`,
+    over: `${ball.over}.${ball.ball}`,
+    totalRuns: Number(ball.totalRuns ?? ball.runs ?? 0),
+    isWicket: Boolean(ball.isWicket),
+    batsman: ball.batsman || null,
+    text: ball.commentary || null,
+  };
+}
 
-  if (!isGeminiConfigured()) return REFUSAL;
+/** Pick the balls most relevant to the question (verified seqs only, max 3). */
+export function selectCitations(question, facts, balls, max = 3) {
+  if (!facts || !balls?.length) return [];
+  const q = String(question || '').toLowerCase();
+  let picked = [];
+  if (/wicket|dismiss|out|bowler|bowling/.test(q)) picked = balls.filter((ball) => ball.isWicket);
+  else if (/last over|previous over/.test(q)) picked = balls.filter((ball) => Number(ball.over) === Number(facts.lastOver?.over));
+  else if (/six|four|boundary|big hit/.test(q)) picked = balls.filter((ball) => Number(ball.totalRuns) >= 4);
+  else if (/top scorer|most runs|highest score/.test(q) && facts.topScorer) {
+    picked = balls.filter((ball) => ball.batsman === facts.topScorer.name && Number(ball.runs) > 0);
+  } else picked = balls;
+  return picked.slice(0, max).map(toCitation);
+}
+
+function appendCitations(answer, citations) {
+  if (!citations.length) return answer;
+  const tokens = citations.map((citation) => citation.label).join(' ');
+  return answer.includes('[Ball #') ? answer : `${answer} ${tokens}`;
+}
+
+/**
+ * Answer strictly from stored match data and attach verified ball citations.
+ * The model only receives verified statistics + ball evidence, and both its
+ * numbers and its [Ball #<seq>] references are validated before publication.
+ */
+export async function answerQuestionWithCitations(question, facts, balls = []) {
+  if (!facts) return { answer: 'No match data is available yet.', citations: [] };
+
+  const deterministic = deterministicAnswer(question, facts);
+  if (deterministic) {
+    const citations = selectCitations(question, facts, balls);
+    return { answer: appendCitations(deterministic, citations), citations };
+  }
+
+  if (!isGeminiConfigured()) return { answer: REFUSAL, citations: [] };
+
+  const allowedSeqs = new Set(balls.map((ball) => Number(ball.seq)));
+  const ballEvidence = balls
+    .map((ball) =>
+      `[Ball #${ball.seq}] over ${ball.over}.${ball.ball}: ${ball.totalRuns} runs` +
+      `${ball.isWicket ? `, WICKET (${ball.wicketType || 'out'})` : ''}` +
+      `${ball.batsman ? `, ${ball.batsman}` : ''}${ball.commentary ? ` — "${ball.commentary}"` : ''}`,
+    )
+    .join('\n');
 
   const prompt = [
-    'Answer the cricket question in one or two sentences using ONLY these verified statistics.',
+    'Answer the cricket question in one or two sentences using ONLY these verified statistics and ball evidence.',
+    'When referencing a specific delivery, cite it inline as [Ball #<seq>] using ONLY sequence numbers listed in the ball evidence.',
     'Do not invent numbers, names or events. If the answer is not contained in the statistics, reply exactly: "I cannot answer that from the available match data."',
     `Verified statistics (JSON): ${JSON.stringify(facts)}`,
+    ballEvidence ? `Ball evidence:\n${ballEvidence}` : '',
     `Question: ${question}`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
-  const raw = await generateText(prompt, { maxOutputTokens: 140, category: 'ask' });
-  if (!raw) return REFUSAL;
-  const answer = raw.replace(/\s+/g, ' ').trim();
-  if (/cannot answer that from the available match data/i.test(answer)) return answer;
-  if (!isGrounded(answer, facts)) return REFUSAL;
-  return answer.slice(0, 400);
+  const raw = await generateText(prompt, { maxOutputTokens: 180, category: 'ask' });
+  if (!raw) return { answer: REFUSAL, citations: [] };
+  let answer = raw.replace(/\s+/g, ' ').trim();
+  if (/cannot answer that from the available match data/i.test(answer)) return { answer, citations: [] };
+  if (!isGrounded(answer, facts)) return { answer: REFUSAL, citations: [] };
+
+  // Strip any hallucinated citation so only persisted seqs become clickable.
+  const citedSeqs = new Set();
+  answer = answer.replace(/\[Ball #(\d+)\]/gi, (match, seq) => {
+    const numeric = Number(seq);
+    if (!allowedSeqs.has(numeric)) return '';
+    citedSeqs.add(numeric);
+    return `[Ball #${numeric}]`;
+  });
+  answer = answer.replace(/\s+/g, ' ').trim().slice(0, 420);
+
+  const citations = citedSeqs.size
+    ? balls.filter((ball) => citedSeqs.has(Number(ball.seq))).slice(0, 3).map(toCitation)
+    : selectCitations(question, facts, balls);
+  return { answer: appendCitations(answer, citations), citations };
+}
+
+/** Backward-compatible string answer for existing callers/tests. */
+export async function answerQuestion(question, facts) {
+  return (await answerQuestionWithCitations(question, facts, [])).answer;
 }

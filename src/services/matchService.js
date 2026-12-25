@@ -67,6 +67,19 @@ export async function getCommentary(id, limit = 30) {
     .lean();
 }
 
+/**
+ * Ascending commentary replay for a reconnect watermark.
+ * Balls are replayed with `since`, but commentary arrives on its own event;
+ * without this query a reconnecting client would show "AI commentary
+ * generating…" forever on every replayed delivery.
+ */
+export async function getCommentarySince(id, since = 0, limit = 200) {
+  return Commentary.find({ matchId: id, seq: { $gt: Number(since) || 0 } })
+    .sort({ seq: 1 })
+    .limit(Math.min(Math.max(Number(limit) || 200, 1), 500))
+    .lean();
+}
+
 export async function invalidateMatchCache(id) {
   await Promise.all([invalidate(matchKey(id)), invalidate(MATCH_LIST_KEY)]);
 }

@@ -4,7 +4,7 @@ import { getAdapterFactory } from '../config/redis.js';
 import { logger } from '../config/logger.js';
 import { EVENTS } from '../utils/constants.js';
 import { socketUser } from '../middlewares/auth.js';
-import { getBallsSince } from '../services/matchService.js';
+import { getBallsSince, getCommentarySince } from '../services/matchService.js';
 import { matchRoom } from '../services/realtimeService.js';
 import { sendChat } from '../services/chatService.js';
 import { submitPrediction } from '../services/predictionService.js';
@@ -111,6 +111,24 @@ export function setupSockets(httpServer) {
             lastSeq = Math.max(lastSeq, Number(ball.seq) || 0);
           }
 
+          // 1b. Replay persisted AI commentary for the same missed seq window.
+          // Replaying balls without their commentary left replayed cards stuck
+          // on "AI commentary generating…" on both mobile and desktop.
+          const missedCommentary = await getCommentarySince(requested, since, 500);
+          for (const note of missedCommentary) {
+            originalWrite(
+              eventFrame(EVENTS.COMMENTARY, {
+                matchId: requested,
+                seq: note.seq,
+                text: note.text,
+                source: note.status === 'failed' ? 'deterministic-fallback' : 'gemini',
+                generatedAt: note.generatedAt instanceof Date ? note.generatedAt.toISOString() : note.generatedAt,
+                replay: true,
+              }),
+              { compress: true },
+            );
+          }
+
           // 2. Deduplicate buffered balls covered by replay and flush the rest
           //    in strict sequence order before returning to live delivery.
           const liveBalls = [];
@@ -136,6 +154,7 @@ export function setupSockets(httpServer) {
           socket.emit('subscribed', {
             matchId: requested,
             replayed: balls.length,
+            replayedCommentary: missedCommentary.length,
             buffered: liveBalls.length,
             lastSeq,
           });

@@ -35,6 +35,11 @@ const schema = z
     GEMINI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(3000),
     GEMINI_CACHE_TTL_MS: z.coerce.number().int().min(0).default(600000),
     SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1000).default(3000),
+    // VAPID keys for wicket Web Push. When omitted, a demo keypair is generated
+    // and persisted locally so push works out of the box without manual setup.
+    VAPID_PUBLIC_KEY: z.string().optional().default(''),
+    VAPID_PRIVATE_KEY: z.string().optional().default(''),
+    VAPID_SUBJECT: z.string().default('mailto:admin@krikbuzz.live'),
   })
   .superRefine((value, ctx) => {
     if (value.NODE_ENV === 'production' && value.JWT_SECRET.includes('dev-only')) {
